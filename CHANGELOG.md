@@ -4,6 +4,19 @@ All notable changes to this crate are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.0.5] - 2026-12-09
+
+- `fetch_cpc_titles` and `parse_cpc_titles`: a group's title names the
+  groups above it, from its main group down, joined with " > "
+  ("Carbon; Compounds thereof > Nano-sized carbon materials > Carbon
+  nanotubes > After-treatment" for C01B32/168), so groups that share a
+  last level ("After-treatment") no longer read the same. Section, class
+  and subclass titles stay out. A title that continues its parent's title
+  still reads as one level.
+- A title part that ends in ";" before a comment the title leaves out
+  (C01B "NON-METALLIC ELEMENTS; COMPOUNDS THEREOF;") no longer ends in
+  ";".
+
 ## [0.0.4] - 2026-11-04
 
 - `fetch_image_inquiry`: list a publication's image instances (full
@@ -60,6 +73,7 @@ Initial public release.
 - Typed `EpoError`: `Auth` / `NotFound` / `RateLimit` / `Api(status, body)` /
   `Network`.
 
+[0.0.5]: https://github.com/drfixman/epo-client/releases/tag/v0.0.5
 [0.0.4]: https://github.com/drfixman/epo-client/releases/tag/v0.0.4
 [0.0.3]: https://github.com/drfixman/epo-client/releases/tag/v0.0.3
 [0.0.2]: https://github.com/drfixman/epo-client/releases/tag/v0.0.2

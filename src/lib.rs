@@ -1448,8 +1448,12 @@ impl EpoClient {
 
     /// Fetch the CPC scheme titles of `symbols`, one
     /// `GET /classification/cpc/{symbol}?ancestors` request per symbol.
-    /// A title that continues its parent's title gets the parent's title
-    /// in front (see [`parse_cpc_titles`]).
+    /// A group's title carries the titles of its parent groups, from the
+    /// main group down, joined with " > " (C01B32/168 "Carbon; Compounds
+    /// thereof > Nano-sized carbon materials > Carbon nanotubes >
+    /// After-treatment"), without the section, class and subclass; a title
+    /// that continues its parent's title is added to the parent's level
+    /// (see [`parse_cpc_titles`]).
     /// Returns symbol → title for each symbol the scheme knows, the key
     /// normalized by [`normalize_cpc_symbol`]. A symbol EPO does not know,
     /// a symbol with characters other than `A-Z`, `0-9` and `/`, and a
@@ -1860,19 +1864,26 @@ fn is_cpc_symbol(symbol: &str) -> bool {
 }
 
 /// Every `cpc:classification-item` in a CPC retrieval answer (XML), at any
-/// depth (an item nests its children), as symbol → title. A title is its
-/// `title-part` texts joined with "; ". A title that starts in lower case
-/// continues the title of the item above it (H01M10/659 "by heat storage
-/// or buffering, …"), so it gets that title in front. The items above come
-/// before the item in the answer, each with a lower `level`. Items without
-/// a symbol or title are skipped; text that is not XML gives no titles.
+/// depth (an item nests its children), as symbol → title. A group's title
+/// names its place in its main group: the titles of the groups above it,
+/// from the main group down to the item, joined with " > " (C01B32/168
+/// "Carbon; Compounds thereof > Nano-sized carbon materials > Carbon
+/// nanotubes > After-treatment"). Section, class and subclass titles stay
+/// out of a group's title; they head only their own entries. Each level's
+/// title is its `title-part` texts joined with "; ". A title that starts in
+/// lower case continues the title of the item above it (H01M10/659 "by heat
+/// storage or buffering, …"), so it is added to that level instead of
+/// making its own. The items above come before the item in the answer,
+/// each with a lower `level`. Items without a symbol or title are skipped;
+/// text that is not XML gives no titles.
 pub fn parse_cpc_titles(xml: &str) -> std::collections::HashMap<String, String> {
     let mut titles = std::collections::HashMap::new();
     let Ok(doc) = roxmltree::Document::parse(xml) else {
         return titles;
     };
-    // The items above the current one, as (level, full title).
-    let mut above: Vec<(u32, String)> = Vec::new();
+    // The items above the current one, as (level, main group, the titles
+    // of its levels from the main group down).
+    let mut above: Vec<(u32, Option<String>, Vec<String>)> = Vec::new();
     for item in doc
         .descendants()
         .filter(|n| n.tag_name().name() == "classification-item")
@@ -1881,26 +1892,37 @@ pub fn parse_cpc_titles(xml: &str) -> std::collections::HashMap<String, String> 
             .attribute("level")
             .and_then(|l| l.parse().ok())
             .unwrap_or(0);
-        while above.last().is_some_and(|(l, _)| *l >= level) {
+        while above.last().is_some_and(|(l, _, _)| *l >= level) {
             above.pop();
         }
 
         let symbol = xml_child(item, "classification-symbol")
             .map(|n| normalize_cpc_symbol(&xml_text(n)))
             .unwrap_or_default();
-        let mut title = xml_child(item, "class-title")
+        // "C01B32" for C01B32/168; a section, class or subclass has none.
+        let group = symbol.split_once('/').map(|(g, _)| g.to_string());
+        let own = xml_child(item, "class-title")
             .map(cpc_title)
             .unwrap_or_default();
-        if title.starts_with(char::is_lowercase)
-            && let Some((_, parent)) = above.last()
-        {
-            title = format!("{parent} {title}");
-        }
-        if title.is_empty() {
+        if own.is_empty() {
             continue;
         }
+        let levels = match above.last() {
+            Some((_, _, parent)) if own.starts_with(char::is_lowercase) => {
+                let mut levels = parent.clone();
+                if let Some(last) = levels.last_mut() {
+                    *last = format!("{last} {own}");
+                }
+                levels
+            }
+            Some((_, parent_group, parent)) if group.is_some() && *parent_group == group => {
+                [parent.as_slice(), &[own]].concat()
+            }
+            _ => vec![own],
+        };
 
-        above.push((level, title.clone()));
+        let title = levels.join(" > ");
+        above.push((level, group, levels));
         if !symbol.is_empty() {
             titles.entry(symbol).or_insert(title);
         }
@@ -1917,13 +1939,21 @@ fn ops_error_message(doc: &roxmltree::Document) -> Option<String> {
     Some(xml_child(root, "message").map(xml_text).unwrap_or_default())
 }
 
-/// A `class-title`'s `title-part` texts joined with "; ".
+/// A `class-title`'s `title-part` texts joined with "; ". A text that ends
+/// in ";" before a comment the title leaves out (C01B "COMPOUNDS THEREOF;
+/// <comment>") loses the ";".
 fn cpc_title(class_title: roxmltree::Node) -> String {
     class_title
         .children()
         .filter(|n| n.tag_name().name() == "title-part")
         .flat_map(|part| part.children().filter(|n| n.tag_name().name() == "text"))
-        .map(|text| xml_text(text).trim().to_string())
+        .map(|text| {
+            xml_text(text)
+                .trim()
+                .trim_end_matches(';')
+                .trim_end()
+                .to_string()
+        })
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("; ")
@@ -2865,7 +2895,7 @@ mod tests {
             </cpc:classification-item>
           </cpc:class-scheme></ops:cpc></ops:classification-scheme>
         </ops:world-patent-data>"#;
-        let full = "Means for temperature control structurally associated with the cells by heat storage or buffering";
+        let full = "Heating or cooling > Means for temperature control structurally associated with the cells by heat storage or buffering";
         assert_eq!(parse_cpc_titles(nested)["H01M10/659"], full);
         assert_eq!(parse_cpc_titles(flat)["H01M10/659"], full);
         assert_eq!(
@@ -2875,7 +2905,27 @@ mod tests {
         );
         assert_eq!(
             parse_cpc_titles(nested)["H01M10/65"],
-            "Means for temperature control structurally associated with the cells"
+            "Heating or cooling > Means for temperature control structurally associated with the cells"
+        );
+    }
+
+    /// EPO's `?ancestors` answer for C01B32/168, saved from the live API:
+    /// the title names the groups above it from its main group down, and
+    /// leaves out the section, class and subclass and C01B13/00, the other
+    /// main group EPO nests C01B32/00 under.
+    #[test]
+    fn cpc_titles_name_the_groups_above() {
+        let titles = parse_cpc_titles(include_str!(
+            "../tests/fixtures/cpc_c01b32_168_ancestors.xml"
+        ));
+        assert_eq!(
+            titles["C01B32/168"],
+            "Carbon; Compounds thereof > Nano-sized carbon materials > Carbon nanotubes > After-treatment"
+        );
+        assert_eq!(titles["C01B32/00"], "Carbon; Compounds thereof");
+        assert_eq!(
+            titles["C01B"], "NON-METALLIC ELEMENTS; COMPOUNDS THEREOF",
+            "a subclass heads only its own entry, with no \";\" left before the comment it drops"
         );
     }
 

@@ -650,7 +650,8 @@ async fn fetch_cpc_titles_gets_each_symbol_once() {
         .respond_with(ok_token("1200"))
         .mount(&server)
         .await;
-    // EPO's answer for H01M10/6556 from the live run.
+    // EPO's answer for H01M10/6556 cut to the item itself: the live answer
+    // also nests the groups above it.
     Mock::given(method("GET"))
         .and(path("/rest-services/classification/cpc/H01M10/6556"))
         .and(query_param("ancestors", ""))
@@ -696,6 +697,35 @@ async fn fetch_cpc_titles_gets_each_symbol_once() {
     assert_eq!(
         titles["H01M10/659"],
         "Means for temperature control structurally associated with the cells by heat storage or buffering, e.g. heat capacity or liquid-solid phase changes or transition"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn fetch_cpc_titles_name_the_groups_above() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/accesstoken"))
+        .respond_with(ok_token("1200"))
+        .mount(&server)
+        .await;
+    // EPO's answer for C01B32/168, saved from the live API.
+    Mock::given(method("GET"))
+        .and(path("/rest-services/classification/cpc/C01B32/168"))
+        .and(query_param("ancestors", ""))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(include_str!("fixtures/cpc_c01b32_168_ancestors.xml")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let c = EpoClient::new(KEY.into(), SECRET.into(), Some(server.uri()));
+    let titles = c.fetch_cpc_titles(&["C01B32/168"]).await.unwrap();
+    assert_eq!(titles.len(), 1, "only the asked symbol: {titles:?}");
+    assert_eq!(
+        titles["C01B32/168"],
+        "Carbon; Compounds thereof > Nano-sized carbon materials > Carbon nanotubes > After-treatment"
     );
 }
 
