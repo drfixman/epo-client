@@ -534,8 +534,9 @@ async fn not_found_real() {
 /// The CPC retrieval service, in the form the OPS 3.2 reference guide
 /// documents (§3.6.1): one symbol per request,
 /// `GET /classification/cpc/{symbol}?ancestors` with
-/// `Accept: application/cpc+xml`. H01M10/659's own title starts with
-/// "by heat storage …", so its full title needs the ancestors.
+/// `Accept: application/cpc+xml`. Each title names the groups above it
+/// from the main group down; H01M10/659's own title starts with "by heat
+/// storage …", so it is added to its parent's level.
 #[tokio::test]
 #[ignore]
 async fn cpc_titles_real() {
@@ -563,14 +564,23 @@ async fn cpc_titles_real() {
 
     let client = EpoClient::new(key, secret, None);
     let titles = client
-        .fetch_cpc_titles(&["H01M10/6556", "H01M10/659"])
+        .fetch_cpc_titles(&["H01M10/6556", "H01M10/659", "C01B32/168"])
         .await
         .expect("fetch_cpc_titles");
     dump_parsed("cpc_titles_real (fetch_cpc_titles)", &titles);
-    assert!(titles.contains_key("H01M10/6556"), "{titles:?}");
-    assert!(
-        titles["H01M10/659"].starts_with(char::is_uppercase),
-        "the parent's title comes first: {titles:?}"
+    assert_eq!(
+        titles["H01M10/659"],
+        "Secondary cells; Manufacture thereof > Heating or cooling; Temperature control > Means for temperature control structurally associated with the cells by heat storage or buffering, e.g. heat capacity or liquid-solid phase changes or transition",
+        "the groups above from the main group down, the lower-case title added to its parent's level"
+    );
+    assert_eq!(
+        titles["H01M10/6556"],
+        "Secondary cells; Manufacture thereof > Heating or cooling; Temperature control > Means for temperature control structurally associated with the cells > Solid structures for heat exchange or heat conduction > Solid parts with flow channel passages or pipes for heat exchange"
+    );
+    assert_eq!(
+        titles["C01B32/168"],
+        "Carbon; Compounds thereof > Nano-sized carbon materials > Carbon nanotubes > After-treatment",
+        "no section, class, subclass or C01B13/00, the other main group EPO nests it under"
     );
 }
 
